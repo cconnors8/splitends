@@ -1,0 +1,11 @@
+__pycache__/
+*.egg-info/
+.pytest_cache/
+build/
+dist/
+splitends_demo/
+*.h5ad
+*.bam
+*.bai
+.DS_Store
+.ipynb_checkpoints/

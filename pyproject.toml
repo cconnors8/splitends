@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "splitends"
+version = "0.1.0"
+description = "SplitEnd5′: secreted vs membrane immunoglobulin heavy-chain calls from 10x 5' GEX BAMs"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "Caleb Connors" }]
+dependencies = [
+    "numpy",
+    "pandas",
+    "matplotlib",
+    "pysam",
+    "scipy",
+    "h5py",
+]
+
+[project.optional-dependencies]
+s3 = ["boto3"]
+sc = ["anndata", "scanpy"]
+all = ["boto3", "anndata", "scanpy"]
+test = ["pytest", "anndata", "scanpy"]
+
+[project.urls]
+Homepage = "https://github.com/cconnors8/splitends"
+
+[project.scripts]
+splitends = "splitends.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
