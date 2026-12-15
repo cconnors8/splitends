@@ -3,8 +3,9 @@
 Call **secreted vs membrane** immunoglobulin heavy-chain transcripts per cell from 10x Genomics 5′ gene-expression BAMs,
 attach the calls to an AnnData, Seurat or SingleCellExperiment object, and plot them. Installs, imports and runs as `splitends`.
 
-The two forms share every constant exon up to one point (the *divergence point*). After it, secreted transcripts read
-straight on into a short tailpiece, while membrane transcripts splice to two membrane exons (M1, M2). Read 2 of 5′ data
+Membrane and secreted heavy chains are made from the same gene by alternative RNA processing [1]. The two forms share
+every constant exon up to one point (the *divergence point*). After it, secreted transcripts read straight on into a
+short tailpiece, while membrane transcripts splice to two membrane exons (M1, M2). Read 2 of 5′ data
 sometimes reaches that point, and each molecule (cell barcode + UMI) that does is classified:
 
 ![SplitEnd5′ read classes](docs/splitends_scheme.svg)
@@ -72,9 +73,11 @@ splitends process \
   Add `--sample-map` if those names differ from the Cell Ranger sample names.
 - **`--run-regex`** keeps only run folders (the first folder under a root) matching a regex. Use the `=` form when the
   pattern starts with `-`, e.g. `--run-regex='-v2$'`.
-- **`--genes`** defaults to `IGHM,IGHA1,IGHA2,IGHG1,IGHG2,IGHG3,IGHG4,IGHE`. Use one GTF for every sample: the
-  junction positions are genomic, so 2020-A and 2024-A give the same sites. The reference each BAM was aligned with
-  is recorded in `manifest.tsv` from the run's `outs/config.csv`.
+- **`--genes`** defaults to `IGHM,IGHA1,IGHA2,IGHG1,IGHG2,IGHG3,IGHG4,IGHE`. Use one GTF for every sample, from the
+  same genome assembly as all the BAMs (e.g. GRCh38 for `refdata-gex-GRCh38-*`). The junction positions are genomic,
+  so 2020-A and 2024-A give the same sites, but a GTF from another assembly gives wrong ones. The GTF is not checked
+  against the BAMs: the reference each BAM was aligned with is recorded in `manifest.tsv` (from the run's
+  `outs/config.csv`), so check it there.
 
 Outputs in `--outdir`:
 
@@ -206,18 +209,20 @@ The same figure from the command line: `splitends scheme --indir splitends_out -
 ## 4. Ambient RNA correction
 
 Plasma cells express abundant secreted-form IGH mRNA, and cell-free RNA in the suspension (e.g. from lysed cells) can
-enter any droplet. In a B cell with few IGH molecules of its own, ambient molecules of the same isotype are
+enter any droplet [2]. In a B cell with few IGH molecules of its own, ambient molecules of the same isotype are
 indistinguishable from its own and shift its fraction toward the ambient composition (`amb_mem_frac` in the
 estimate table; when ambient IGH is mostly secreted-form, membrane fractions read low).
-The ambient amount is measured directly from empty droplets, defined by Cell Ranger rather than by your AnnData:
+The ambient amount is measured from candidate empty droplets, defined by Cell Ranger rather than by your AnnData:
 
-- **Empty droplet:** a barcode that Cell Ranger did *not* call as a cell (in any sample of the run) and that has
-  total Gene Expression UMIs inside `umi_range` (default 10–100). Totals come from `raw_feature_bc_matrix.h5`
+- **Candidate empty droplet:** a barcode that Cell Ranger did *not* call as a cell (in any sample of the run) and that
+  has total Gene Expression UMIs inside `umi_range` (default 10–100). This is an operational definition, not a
+  guarantee: cells with little RNA can have counts in the same range as empty droplets [3], and any such cell left
+  uncalled adds its own IGH molecules to the estimate. Narrow `umi_range` if that is a concern. Totals come from `raw_feature_bc_matrix.h5`
   (`multi/count/` in Cell Ranger 7–9, top of `outs/` in 10), and cell calls from every
   `sample_filtered_barcodes.csv` under `per_sample_outs/`. Cells removed from your object after Cell Ranger (QC,
   V(D)J filtering) are therefore never mistaken for soup.
-- **Ambient per droplet**, per library and isotype: strict secreted and membrane junction molecules in those empty
-  droplets ÷ their number. Empty droplets with no IGH read count in the denominator, so this is an average:
+- **Ambient per droplet**, per library and isotype: strict secreted and membrane junction molecules in those
+  candidate empty droplets ÷ their number. Droplets with no IGH read count in the denominator, so this is an average:
   individual droplets receive varying amounts, often none. No cell-type annotations or detector cells are
   required; the estimate is sample-specific and reflects the ambient RNA measured in that library. The correction
   has only been tested on synthetic data.
@@ -242,8 +247,10 @@ pl.trajectory(adata, x="day", hue="donor", mask=is_B, ambient=True)
 
 - **Columns added:** `igh_amb_sec`, `igh_amb_mem` (expected ambient molecules for the cell's library and own isotype);
   `igh_sec_strict_ac`, `igh_mem_strict_ac` (counts minus ambient, clipped at 0); `igh_mem_frac_strict_ac`.
-- **Pooled values** (`ambient=True` in tables and plots) subtract the summed ambient from summed counts. Per-cell
-  values are clipped at 0, which biases single cells slightly upward.
+- **Pooled values** (`ambient=True` in tables and plots) subtract the summed ambient from summed counts, then clip
+  each group's corrected secreted and membrane totals at 0. This avoids clipping cell by cell, but the clip can still
+  bias a group with few molecules of one form upward. Per-cell values are clipped at 0, which biases single cells
+  slightly upward.
 - **Assumption:** cell droplets receive the same ambient as empty droplets.
 - **Scope:** strict calls only. Cells from libraries without an estimate get NaN and are dropped when `ambient=True`.
 
@@ -287,3 +294,14 @@ real data. They check:
 - the exact call for each read type (duplicates, short anchors, Read 1, MAPQ, conflicts);
 - the IGHA1 junction positions from GRCh38;
 - every plot and CLI command.
+
+## References
+
+1. Janeway CA Jr, Travers P, Walport M, Shlomchik MJ. *Immunobiology: The Immune System in Health and Disease*, 5th ed.
+   Garland Science; 2001. Section "Structural variation in immunoglobulin constant regions".
+   https://www.ncbi.nlm.nih.gov/books/NBK27106/
+2. Young MD, Behjati S. SoupX removes ambient RNA contamination from droplet-based single-cell RNA sequencing data.
+   *GigaScience* 2020;9:giaa151. https://doi.org/10.1093/gigascience/giaa151
+3. Lun ATL, Riesenfeld S, Andrews T, Dao TP, Gomes T, Marioni JC. EmptyDrops: distinguishing cells from empty droplets
+   in droplet-based single-cell RNA sequencing data. *Genome Biology* 2019;20:63.
+   https://doi.org/10.1186/s13059-019-1662-y

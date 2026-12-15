@@ -1,11 +1,12 @@
-"""Ambient RNA correction from Cell Ranger's empty droplets.
+"""Ambient RNA correction from Cell Ranger's candidate empty droplets.
 
 Plasma cells express abundant secreted-form IGH mRNA, and cell-free RNA in the suspension can enter any droplet. In a
 B cell with few IGH molecules of its own, ambient molecules of the same isotype are indistinguishable from its own.
 
-Empty droplets are defined from Cell Ranger, not from the AnnData:
+Candidate empty droplets are defined from Cell Ranger, not from the AnnData:
   empty = barcode NOT called as a cell by Cell Ranger (any sample of the run) with total UMIs (Gene Expression, all
           genes, from raw_feature_bc_matrix.h5) inside `umi_range` (default 10-100).
+  This is an operational definition: an uncalled cell with little RNA can fall in that range and add its own IGH.
 Ambient per droplet, per library x isotype = strict secreted / membrane junction molecules in those empty droplets
 divided by their number (empties with no IGH read count in the denominator). Each cell's expected ambient is then
 the value for its library and own isotype.
@@ -163,8 +164,8 @@ def correct(adata, amb, verbose=True):
 
 def pooled(df, sec_col="igh_sec_strict", mem_col="igh_mem_strict", ambient=False):
     """Summed (secreted, membrane) for a group of cells; ambient=True subtracts the summed expected ambient
-    (clipped at 0). This avoids per-cell clipping, though clipping the pooled result at zero can still bias low
-    estimates."""
+    then clips each total at 0. This avoids per-cell clipping, but the clip can still bias a group with few
+    molecules of one form upward."""
     s, m = df[sec_col].sum(), df[mem_col].sum()
     if ambient:
         s, m = max(s - df["igh_amb_sec"].sum(), 0.0), max(m - df["igh_amb_mem"].sum(), 0.0)
