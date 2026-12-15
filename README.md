@@ -7,6 +7,13 @@ The two forms share every constant exon up to one point (the *divergence point*)
 straight on into a short tailpiece, while membrane transcripts splice to two membrane exons (M1, M2). Read 2 of 5′ data
 sometimes reaches that point, and each molecule (cell barcode + UMI) that does is classified:
 
+![SplitEnd5′ read classes](docs/splitends_scheme.svg)
+
+*Schematic, not to scale. Top: the IGH constant gene and its two mRNA forms, which share every exon up to the
+divergence point (dashed line); secreted transcripts continue into the tailpiece, membrane transcripts splice to M1
+and M2. Bottom: one example Read 2 alignment for each class that `splitends process` assigns.*
+
+
 | call | evidence |
 |---|---|
 | **strict secreted** | a read runs unbroken across the divergence point into the tailpiece, ≥ 8 nt aligned on each side |
