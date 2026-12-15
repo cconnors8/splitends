@@ -306,3 +306,87 @@ def test_cli(run, tmp_path):
     cli.main(["scheme", "--indir", str(tmp_path / "o"), "--gtf", d["gtf"], "--gene", "IGHM", "--overlay",
               "--split", "_(d[0-9]+)$", "--out", str(tmp_path / "sch")])
     assert (tmp_path / "sch.png").exists()
+
+
+# ---- R objects (Seurat / SingleCellExperiment .rds) -------------------------------------------------------------
+
+import shutil
+import subprocess
+
+from splitends import objects
+
+
+def _r_has(pkg):
+    if shutil.which("Rscript") is None:
+        return False
+    return subprocess.run(["Rscript", "-e", f"quit(status = !requireNamespace('{pkg}', quietly = TRUE))"],
+                          capture_output=True).returncode == 0
+
+
+R_PKG = {"seurat": "SeuratObject", "sce": "SingleCellExperiment"}
+R_BUILD = {
+    "seurat": "x <- SeuratObject::CreateSeuratObject(counts = m, meta.data = md)",
+    "sce": "x <- SingleCellExperiment::SingleCellExperiment(assays = list(counts = m), colData = S4Vectors::DataFrame(md, check.names = FALSE))",
+}
+
+
+def _make_rds(adata, kind, path):
+    d = os.path.dirname(path)
+    md_csv = os.path.join(d, "md.csv")
+    adata.obs[["sample", "donor", "cell_type", "c_call_VDJ_main"]].to_csv(md_csv)
+    code = f"""
+md <- read.csv('{md_csv}', row.names = 1, check.names = FALSE, stringsAsFactors = TRUE)
+m <- Matrix::Matrix(1, nrow = 2, ncol = nrow(md), dimnames = list(c('GENE1', 'GENE2'), rownames(md)), sparse = TRUE)
+{R_BUILD[kind]}
+saveRDS(x, '{path}')
+"""
+    r = subprocess.run(["Rscript", "--vanilla", "-e", code], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+
+
+@pytest.mark.parametrize("kind", ["seurat", "sce"])
+def test_merge_r_object(run, tmp_path, kind):
+    if not _r_has(R_PKG[kind]):
+        pytest.skip(f"R package {R_PKG[kind]} not available")
+    rds = str(tmp_path / f"obj_{kind}.rds")
+    _make_rds(run["adata"], kind, rds)
+    assert objects.read_obs(rds).index.equals(run["adata"].obs_names)
+    out = str(tmp_path / f"obj_{kind}_igh.rds")
+    igh, rep = merge.merge(rds, [run["out"]], outdir=str(tmp_path / "m"), out=out, verbose=False)
+    ref = run["igh"]
+    assert (rep.matched_cells == rep.obs_cells).all()
+    assert np.array_equal(igh.igh_sec_strict.values, ref.igh_sec_strict.values)
+    back = objects.read_obs(out, fmt=kind)  # also checks the class
+    assert np.array_equal(back.igh_mem_strict.astype(float).values, ref.igh_mem_strict.values)
+    assert (back.igh_gene == ref.igh_gene.astype(str)).all()
+    assert set(back.igh_informative) <= {"TRUE", "FALSE"}
+    other = "sce" if kind == "seurat" else "seurat"
+    with pytest.raises(RuntimeError, match=f"expected a {other}"):
+        objects.read_obs(rds, fmt=other)
+
+
+def test_merge_r_cli_ambient(run, tmp_path):
+    if not _r_has("SeuratObject"):
+        pytest.skip("SeuratObject not available")
+    rds = str(tmp_path / "obj.rds")
+    _make_rds(run["adata"], "seurat", rds)
+    out = str(tmp_path / "obj_igh.rds")
+    cli.main(["merge", "--obj", rds, "--percell-dir", run["out"], "--outdir", str(tmp_path / "m"), "--out", out,
+              "--ambient"])
+    back = objects.read_obs(out)
+    ref = run["adata"].obs
+    a, b = back.igh_mem_strict_ac.astype(float), ref.igh_mem_strict_ac
+    assert np.allclose(a.values, b.values, equal_nan=True)
+    assert os.path.exists(tmp_path / "m" / "ambient_estimate.tsv")
+
+
+def test_merge_h5ad_out_and_detect(run, tmp_path):
+    out = str(tmp_path / "with_igh.h5ad")
+    merge.merge(run["data"]["h5ad"], [run["out"]], out=out, verbose=False)
+    import anndata as ad
+
+    a = ad.read_h5ad(out)
+    assert np.array_equal(a.obs.igh_sec_strict.values, run["igh"].igh_sec_strict.values)
+    with pytest.raises(ValueError, match="cannot tell the format"):
+        objects.detect("obj.loom")
+    assert objects.detect("x.RDS") == "rds" and objects.detect("x", fmt="sce") == "rds"

@@ -43,16 +43,14 @@ def _sample_of(path):
     return os.path.basename(path).split(".igh_percell")[0]
 
 
-def _obs_of(adata_or_obs, cols):
+def _obs_of(adata_or_obs, cols, fmt="auto"):
     cols = [c for c in dict.fromkeys(cols) if c is not None]
     if isinstance(adata_or_obs, pd.DataFrame):
         obs = adata_or_obs
     elif isinstance(adata_or_obs, (str, os.PathLike)):
-        import anndata as ad
+        from . import objects
 
-        from . import _io
-
-        obs = ad.read_h5ad(_io.local_copy(adata_or_obs), backed="r").obs
+        obs = objects.read_obs(adata_or_obs, fmt)
     else:
         obs = adata_or_obs.obs
     missing = [c for c in cols if c not in obs]
@@ -62,10 +60,13 @@ def _obs_of(adata_or_obs, cols):
 
 
 def merge_percell(adata_or_obs, percell_dirs, sample_key="sample", sample_map=None, barcode_key=None,
-                  barcode_regex=BARCODE_REGEX, vdj_col="c_call_VDJ_main", mapq="mapq255", igg_mapq="all", verbose=True):
+                  barcode_regex=BARCODE_REGEX, vdj_col="c_call_VDJ_main", mapq="mapq255", igg_mapq="all", fmt="auto",
+                  verbose=True):
     """Build the per-cell table.
 
-    adata_or_obs: AnnData, its .obs, or an .h5ad path (local or s3://; only obs is read).
+    adata_or_obs: AnnData, its .obs (or any cell metadata DataFrame), or a path (local or s3://) to an .h5ad, or to an
+        .rds holding a Seurat or SingleCellExperiment object (needs Rscript); only cell metadata is read.
+    fmt: "auto" (from the file ending), "h5ad", "rds", "seurat" or "sce"; see splitends.objects.
     percell_dirs: folder(s) written by `process` (their *.igh_percell.tsv.gz files are used).
     sample_key: obs column naming each cell's library; None for a single-library object.
     sample_map: BAM sample -> obs sample (dict, two-column file or function) where names differ.
@@ -74,7 +75,7 @@ def merge_percell(adata_or_obs, percell_dirs, sample_key="sample", sample_map=No
     matched to); report lists every BAM sample and obs sample with their match.
     NaN = sample not processed (or no own-isotype gene); 0 = processed, no molecules.
     """
-    obs = _obs_of(adata_or_obs, [vdj_col, sample_key, barcode_key])
+    obs = _obs_of(adata_or_obs, [vdj_col, sample_key, barcode_key], fmt)
     keys = samples.cell_keys(obs, sample_key, barcode_key, barcode_regex)
     files = percell_files(percell_dirs)
     names = [_sample_of(f) for f in files]
@@ -182,17 +183,36 @@ def read_igh(path):
     return igh
 
 
-def merge(adata_or_path, percell_dirs, outdir=None, sample_key="sample", sample_map=None, barcode_key=None,
-          barcode_regex=BARCODE_REGEX, vdj_col="c_call_VDJ_main", mapq="mapq255", igg_mapq="all", verbose=True):
-    """merge_percell + optional write (outdir/igh_obs.tsv.gz, outdir/igh_match_report.tsv).
-    If an AnnData is passed, its obs gets the columns too. Returns (igh, report)."""
-    igh, rep = merge_percell(adata_or_path, percell_dirs, sample_key=sample_key, sample_map=sample_map,
-                             barcode_key=barcode_key, barcode_regex=barcode_regex, vdj_col=vdj_col, mapq=mapq,
-                             igg_mapq=igg_mapq, verbose=verbose)
+def merge(obj, percell_dirs, outdir=None, out=None, fmt="auto", sample_key="sample", sample_map=None,
+          barcode_key=None, barcode_regex=BARCODE_REGEX, vdj_col="c_call_VDJ_main", mapq="mapq255", igg_mapq="all",
+          verbose=True):
+    """merge_percell + optional writes. Returns (igh, report).
+
+    obj: AnnData, a cell metadata DataFrame, or a path to an .h5ad or .rds (Seurat or SingleCellExperiment).
+    outdir: writes outdir/igh_obs.tsv.gz and outdir/igh_match_report.tsv.
+    out: writes a copy of the object with the igh_* columns added, in the input's format (an in-memory AnnData is
+         written as .h5ad). For more columns later (e.g. ambient.correct), use splitends.objects.write.
+    An in-memory AnnData also gets the columns in its obs.
+    """
+    igh, rep = merge_percell(obj, percell_dirs, sample_key=sample_key, sample_map=sample_map, barcode_key=barcode_key,
+                             barcode_regex=barcode_regex, vdj_col=vdj_col, mapq=mapq, igg_mapq=igg_mapq, fmt=fmt,
+                             verbose=verbose)
     if outdir:
         os.makedirs(outdir, exist_ok=True)
         igh.to_csv(os.path.join(outdir, "igh_obs.tsv.gz"), sep="\t")
         rep.to_csv(os.path.join(outdir, "igh_match_report.tsv"), sep="\t", index=False)
-    if hasattr(adata_or_path, "obs") and not isinstance(adata_or_path, pd.DataFrame):
-        attach(adata_or_path, igh)
+    in_memory = hasattr(obj, "obs") and not isinstance(obj, pd.DataFrame)
+    if in_memory:
+        attach(obj, igh)
+    if out:
+        if isinstance(obj, pd.DataFrame):
+            raise ValueError("out= needs an object or a file, not a DataFrame")
+        if in_memory:
+            obj.write_h5ad(out)
+        else:
+            from . import objects
+
+            objects.write(obj, igh, out, fmt)
+        if verbose:
+            print(f"wrote {out}", file=sys.stderr)
     return igh, rep

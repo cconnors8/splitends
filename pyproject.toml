@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "splitends"
-version = "0.1.0"
+version = "0.2.0"
 description = "SplitEnd5′: secreted vs membrane immunoglobulin heavy-chain calls from 10x 5' GEX BAMs"
 readme = "README.md"
 requires-python = ">=3.9"

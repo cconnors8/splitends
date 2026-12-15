@@ -23,11 +23,23 @@ def _barcodes(a):
 
 
 def _merge(a):
+    import os
+
+    from . import ambient, objects
     from .merge import merge
 
-    merge(a.h5ad, a.percell_dir, outdir=a.outdir, sample_key=None if a.sample_key.lower() == "none" else a.sample_key,
-          sample_map=a.sample_map, barcode_key=a.barcode_key, barcode_regex=a.barcode_regex, vdj_col=a.vdj_col,
-          mapq=a.mapq, igg_mapq=a.igg_mapq)
+    igh, _ = merge(a.obj, a.percell_dir, outdir=a.outdir, out=None if a.ambient else a.out, fmt=a.fmt,
+                   sample_key=None if a.sample_key.lower() == "none" else a.sample_key, sample_map=a.sample_map,
+                   barcode_key=a.barcode_key, barcode_regex=a.barcode_regex, vdj_col=a.vdj_col, mapq=a.mapq,
+                   igg_mapq=a.igg_mapq)
+    if a.ambient:
+        amb = ambient.estimate(a.percell_dir, mapq=a.mapq, igg_mapq=a.igg_mapq)
+        ambient.correct(igh, amb)
+        amb.to_csv(os.path.join(a.outdir, "ambient_estimate.tsv"), sep="\t")
+        igh.to_csv(os.path.join(a.outdir, "igh_obs.tsv.gz"), sep="\t")
+        if a.out:
+            objects.write(a.obj, igh, a.out, a.fmt)
+            print(f"wrote {a.out}", file=sys.stderr)
 
 
 def _scheme(a):
@@ -72,10 +84,16 @@ def main(argv=None):
     b.add_argument("--tmpdir", default=None)
     b.set_defaults(func=_barcodes)
 
-    m = sp.add_parser("merge", help="per-cell tables -> igh_obs.tsv.gz for an AnnData")
-    m.add_argument("--h5ad", required=True, help="local or s3://; only obs is read")
+    m = sp.add_parser("merge", help="per-cell tables -> igh_obs.tsv.gz for an AnnData, Seurat or SCE object")
+    m.add_argument("--obj", "--h5ad", dest="obj", required=True,
+                   help=".h5ad, or .rds with a Seurat or SingleCellExperiment object (needs Rscript); local or s3://")
+    m.add_argument("--fmt", default="auto", choices=["auto", "h5ad", "rds", "seurat", "sce"],
+                   help="object format; auto = from the file ending")
     m.add_argument("--percell-dir", nargs="+", required=True, help="--outdir(s) of splitends process")
     m.add_argument("--outdir", required=True)
+    m.add_argument("--out", default=None, help="also write a copy of the object with the igh_* columns added")
+    m.add_argument("--ambient", action="store_true",
+                   help="also estimate ambient from empty droplets and add the corrected columns")
     m.add_argument("--sample-key", default="sample", help="obs column with each cell's library; 'none' for one library")
     m.add_argument("--sample-map", default=None, help="two-column file: BAM sample name, obs sample value")
     m.add_argument("--barcode-key", default=None, help="obs column with the cell barcode (default: found in obs_names)")

@@ -6,8 +6,8 @@
     tables.fraction_table(adata, by="cell_type")      # pooled fractions with Wilson intervals
     pl.umap_fraction(adata, mode="cluster")           # plots
 """
-from . import ambient, merge, process, samples, sites, tables
+from . import ambient, merge, objects, process, samples, sites, tables
 from . import plotting as pl
 
-__version__ = "0.1.0"
-__all__ = ["process", "merge", "samples", "ambient", "sites", "tables", "pl"]
+__version__ = "0.2.0"
+__all__ = ["process", "merge", "objects", "samples", "ambient", "sites", "tables", "pl"]

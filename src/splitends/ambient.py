@@ -120,15 +120,19 @@ def estimate(percell_dirs, umi_range=(10, 100), mapq="mapq255", igg_mapq="all", 
     return out
 
 
+def _obs(adata):
+    return adata if isinstance(adata, pd.DataFrame) else adata.obs
+
+
 def _cell_library(adata):
     """BAM sample of each cell, as matched by the merge (obs column igh_library)."""
-    if "igh_library" not in adata.obs:
+    if "igh_library" not in _obs(adata):
         raise KeyError("obs has no igh_library column; run splitends.merge first")
-    return adata.obs["igh_library"].astype(object)
+    return _obs(adata)["igh_library"].astype(object)
 
 
 def correct(adata, amb, verbose=True):
-    """Add per-cell expected ambient and corrected strict counts to adata.obs.
+    """Add per-cell expected ambient and corrected strict counts to adata.obs (or to the table from merge.merge).
 
     igh_amb_sec, igh_amb_mem              expected ambient molecules (library x own isotype)
     igh_sec_strict_ac, igh_mem_strict_ac  counts minus ambient, clipped at 0
@@ -137,7 +141,7 @@ def correct(adata, amb, verbose=True):
     summed ambient instead. Cells of libraries without an estimate get NaN ambient and NaN corrected values.
     Cells are assigned to libraries by the merge (obs column igh_library).
     """
-    obs = adata.obs
+    obs = _obs(adata)
     lib = _cell_library(adata)
     key = pd.MultiIndex.from_arrays([lib.values, obs.igh_gene.astype(object).values])
     called = obs.igh_sec_strict.notna().values & obs.igh_gene.notna().values

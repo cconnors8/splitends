@@ -1,7 +1,7 @@
 # SplitEnd5′
 
 Call **secreted vs membrane** immunoglobulin heavy-chain transcripts per cell from 10x Genomics 5′ gene-expression BAMs,
-attach the calls to an AnnData, and plot them. Installs, imports and runs as `splitends`.
+attach the calls to an AnnData, Seurat or SingleCellExperiment object, and plot them. Installs, imports and runs as `splitends`.
 
 The two forms share every constant exon up to one point (the *divergence point*). After it, secreted transcripts read
 straight on into a short tailpiece, while membrane transcripts splice to two membrane exons (M1, M2). Read 2 of 5′ data
@@ -84,11 +84,23 @@ Outputs in `--outdir`:
 
 Sample name = run folder name (or `run__sample` when a multi run holds several samples).
 
-## 2. Merge into the AnnData
+## 2. Merge into your object
+
+The merge reads cell metadata from an AnnData (`.h5ad`), or from a Seurat or SingleCellExperiment object saved with
+`saveRDS` (`.rds`). The format is taken from the file ending; `--fmt seurat` or `--fmt sce` also checks that the `.rds`
+holds that class. Reading and writing `.rds` runs `Rscript`, so R must be on `PATH` with SeuratObject (for Seurat) or
+SingleCellExperiment (for SCE) installed. Cell names are the object's `colnames`; its metadata (`meta.data` or
+`colData`) plays the role of `obs` below.
 
 ```bash
-splitends merge --h5ad my_object.h5ad --percell-dir splitends_out other_run_out --sample-key sample --outdir splitends_merge
+splitends merge --obj my_object.h5ad --percell-dir splitends_out other_run_out --sample-key sample --outdir splitends_merge
+splitends merge --obj my_seurat.rds  --percell-dir splitends_out --outdir splitends_merge --out my_seurat_igh.rds --ambient
 ```
+
+- **`--out`** writes a copy of the object with the `igh_*` columns added, in the same format (a Seurat object gets them
+  in `meta.data`, an SCE in `colData`). The input file is not changed.
+- **`--ambient`** also runs the ambient correction (section 4) and adds its columns, so R users get them without Python.
+- In R, without `--out`: `obj <- SeuratObject::AddMetaData(obj, read.delim("splitends_merge/igh_obs.tsv.gz", row.names = 1))`.
 
 or in Python:
 
@@ -98,6 +110,8 @@ igh, report = splitends.merge.merge(adata, ["splitends_out", "other_run_out"], s
                                     outdir="splitends_merge")  # also fills adata.obs
 # later, from the file only:
 splitends.merge.attach(adata, splitends.merge.read_igh("splitends_merge/igh_obs.tsv.gz"))
+# a Seurat / SCE object: merge reads it, out= writes the annotated copy
+igh, report = splitends.merge.merge("my_sce.rds", ["splitends_out"], out="my_sce_igh.rds")
 ```
 
 **Matching.** Each cell is identified by its library and its 16-nt cell barcode. Nothing is assumed about how
@@ -248,12 +262,15 @@ pl.trajectory(adata, x="day", hue="donor", mask=is_B, ambient=True)
 pip install -e ".[test]" && pytest
 ```
 
-The tests run the full pipeline on `splitends.datasets.synthetic`. The synthetic data has multi-style run folders with
+The tests run the full pipeline on `splitends.datasets.synthetic`. Tests of `.rds` objects build Seurat and SCE
+objects from the synthetic AnnData and are skipped when Rscript or the R package is missing. The synthetic data has multi-style run folders with
 Cell Ranger matrices and cell calls, Poisson ambient soup per droplet, empty droplets, and called B cells that are
 missing from the AnnData. The tests check that the code does what is described here, on data generated under these
 same assumptions (membrane probabilities, soup composition, IgA misplacement); they are not validation of accuracy on
 real data. They check:
 
+- merging into Seurat and SCE `.rds` objects gives the same calls as the AnnData, and `--out` / `--ambient` write
+  them back into the object;
 - the merge gives identical calls for different obs layouts (scanpy-concat names, `sample_barcode` names, barcode in
   a column, renamed samples with a dict or function `sample_map`, case and separator differences, a single library),
   and reports or rejects unmatched and ambiguous samples;
